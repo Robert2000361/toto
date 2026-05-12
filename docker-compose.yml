@@ -1,0 +1,226 @@
+##############################################################################
+# UniOps Control Tower — Production Docker Compose
+# Run: docker compose up --build
+# Dashboard: http://localhost:5173
+# API:       http://localhost:8000/api/v1/docs
+# Node API:  http://localhost:3001
+# Grafana:   http://localhost:3002   (admin / admin123)
+# Flower:    http://localhost:5555
+##############################################################################
+
+networks:
+  uniops_net:
+    driver: bridge
+
+services:
+
+  # ── PostgreSQL 16 ─────────────────────────────────────────────────────────────
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    networks: [uniops_net]
+    environment:
+      POSTGRES_USER: uniops
+      POSTGRES_PASSWORD: uniops_password
+      POSTGRES_DB: uniops_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U uniops -d uniops_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ── Redis 7 ──────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    networks: [uniops_net]
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ── Python FastAPI backend ───────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    networks: [uniops_net]
+    env_file: ./backend/.env.docker
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - models_data:/app/models
+      - backend_logs:/app/logs
+    command: >
+      sh -c "
+        alembic upgrade head &&
+        python scripts/seed_data.py &&
+        uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2 --log-level info
+      "
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/api/v1/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  # ── Node.js Express API ───────────────────────────────────────────────────────
+  node_api:
+    build:
+      context: ./artifacts/server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    networks: [uniops_net]
+    ports:
+      - "3001:3001"
+    environment:
+      NODE_ENV: production
+      SERVER_PORT: "3001"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://localhost:3001/api/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # ── Celery worker ─────────────────────────────────────────────────────────────
+  celery_worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    networks: [uniops_net]
+    env_file: ./backend/.env.docker
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - models_data:/app/models
+      - backend_logs:/app/logs
+    command: >
+      celery -A app.tasks.worker worker
+      --loglevel=info
+      --concurrency=4
+      -Q default,scans
+
+  # ── Celery beat (scheduler) ──────────────────────────────────────────────────
+  celery_beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    networks: [uniops_net]
+    env_file: ./backend/.env.docker
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - celerybeat_data:/app/celerybeat-schedule
+      - backend_logs:/app/logs
+    command: >
+      sh -c "
+        mkdir -p /app/celerybeat-schedule &&
+        celery -A app.tasks.worker beat --loglevel=info
+        --scheduler celery.beat.PersistentScheduler
+        --schedule /app/celerybeat-schedule/celerybeat-schedule
+      "
+
+  # ── React frontend (nginx) ───────────────────────────────────────────────────
+  # Build context is project root so pnpm workspace can be resolved
+  frontend:
+    build:
+      context: .
+      dockerfile: artifacts/uniops/Dockerfile
+      args:
+        VITE_API_URL: /api/v1
+    restart: unless-stopped
+    networks: [uniops_net]
+    ports:
+      - "5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  # ── Flower — Celery monitoring dashboard ─────────────────────────────────────
+  flower:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    networks: [uniops_net]
+    env_file: ./backend/.env.docker
+    ports:
+      - "5555:5555"
+    command: >
+      celery -A app.tasks.worker flower
+      --port=5555
+      --basic_auth=admin:admin123
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # ── Prometheus ────────────────────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    restart: unless-stopped
+    networks: [uniops_net]
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.retention.time=15d'
+      - '--web.enable-lifecycle'
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  # ── Grafana ───────────────────────────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:11.1.0
+    restart: unless-stopped
+    networks: [uniops_net]
+    ports:
+      - "3002:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin123
+      GF_SECURITY_ADMIN_USER: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_ROOT_URL: "http://localhost:3002"
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+volumes:
+  postgres_data:
+  redis_data:
+  models_data:
+  backend_logs:
+  celerybeat_data:
+  prometheus_data:
+  grafana_data:

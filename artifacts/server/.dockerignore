@@ -1,0 +1,12 @@
+node_modules
+npm-debug.log*
+.env
+.env.*
+!.env.example
+*.local
+uniops-store.json
+.DS_Store
+Thumbs.db
+.git
+.gitignore
+README.md
