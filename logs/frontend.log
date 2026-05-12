@@ -11,3 +11,6 @@ Port 5174 is in use, trying another one...
   ➜  Network: http://192.168.148.132:5175/
   ➜  Network: http://172.19.0.1:5175/
   ➜  Network: http://172.22.0.1:5175/
+/home/u1/Desktop/uni/artifacts/uniops:
+ ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @workspace/uniops@0.0.0 dev: `vite --config vite.config.ts --host 0.0.0.0`
+Command failed with signal "SIGTERM"
