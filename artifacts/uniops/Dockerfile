@@ -6,13 +6,17 @@ RUN npm install -g pnpm@latest
 
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 
+COPY tsconfig.base.json ./
+
 COPY lib/ ./lib/
 
 COPY artifacts/uniops/package.json ./artifacts/uniops/
 
+ENV npm_config_user_agent="pnpm/latest"
+
 RUN pnpm config set fetch-retries 10 && \
     pnpm config set fetch-timeout 600000 && \
-    pnpm install --frozen-lockfile
+    pnpm install --frozen-lockfile --ignore-scripts
 
 COPY artifacts/uniops/ ./artifacts/uniops/
 

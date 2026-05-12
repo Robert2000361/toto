@@ -1,0 +1,13 @@
+
+> @workspace/uniops@0.0.0 dev /home/u1/Desktop/uni/artifacts/uniops
+> vite --config vite.config.ts --host 0.0.0.0
+
+Port 5173 is in use, trying another one...
+Port 5174 is in use, trying another one...
+
+  VITE v7.3.1  ready in 144 ms
+
+  ➜  Local:   http://localhost:5175/
+  ➜  Network: http://192.168.148.132:5175/
+  ➜  Network: http://172.19.0.1:5175/
+  ➜  Network: http://172.22.0.1:5175/

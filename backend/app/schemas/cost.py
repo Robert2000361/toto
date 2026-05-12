@@ -48,14 +48,7 @@ class CostAnomalyResponse(BaseModel):
     created_at: datetime
 
 
-class SavingActionResult(BaseModel):
-    success: bool
-    saving_id: str
-    category: str                      # rightsizing | s3_lifecycle | reserved_instance | stop_instance
-    aws_action: str                    # human-readable description of the AWS call made
-    resource: Optional[str] = None
-    message: str
-    error: Optional[str] = None
+class SavingsResponse(BaseModel):
     model_config = {"from_attributes": True}
 
     id: str
@@ -71,3 +64,13 @@ class SavingActionResult(BaseModel):
     resource: Optional[str] = None
     recommendation: Optional[str] = None
     created_at: datetime
+
+
+class SavingActionResult(BaseModel):
+    success: bool
+    saving_id: str
+    category: str
+    aws_action: str
+    resource: Optional[str] = None
+    message: str
+    error: Optional[str] = None
